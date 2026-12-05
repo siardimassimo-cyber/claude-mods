@@ -1,86 +1,54 @@
 # claude-mods
 
-Mods for Claude Code: small plugins that change how Claude Code looks and behaves in the terminal. Each mod is a folder in this repository and installs on its own.
-
-| Mod | What it does |
-| --- | --- |
-| [answers-only](#answers-only) | Hides tool calls, tool output and code blocks, so the chat shows only Claude's answers |
-| [top-status](#top-status) | A status bar right above the prompt box |
-| [files-sidebar](#files-sidebar) | A sidebar of the files Claude worked on, plus diffs of each turn's edits |
+Mods for Claude Code.
 
 ## Install
 
-At the prompt of a terminal session, install the mods you want:
+No need to clone this repository: Claude Code downloads the mods from GitHub. Run this at the Claude Code prompt:
 
 ```
-/plugin install answers-only --marketplace siardimassimo-cyber/claude-mods
-/plugin install top-status --marketplace siardimassimo-cyber/claude-mods
+/plugin install clean-ui --marketplace siardimassimo-cyber/claude-mods
 /plugin install files-sidebar --marketplace siardimassimo-cyber/claude-mods
 ```
 
-The first time, answer `y` to add the marketplace, then pick a scope (user scope makes the mod load in every session). The mod is active right away.
+The first time, answer `y` to add the marketplace. The repository is private: you need read access on GitHub and a git credential for github.com.
 
-From a shell:
+## clean-ui
 
-```
-claude plugin install answers-only --marketplace siardimassimo-cyber/claude-mods
-claude plugin install top-status --marketplace siardimassimo-cyber/claude-mods
-claude plugin install files-sidebar --marketplace siardimassimo-cyber/claude-mods
-```
-
-In the desktop app: click + next to the prompt box, then Plugins, Add marketplace with `siardimassimo-cyber/claude-mods`, then Add plugin.
-
-This repository is private: installing needs read access on GitHub and a git credential for github.com on your machine (an SSH key, or `gh auth login` then `gh auth setup-git`).
-
-To turn a mod off or remove it, run `/plugin` and pick it from the list.
-
-## answers-only
-
-Keeps the chat to Claude's text answers. Hidden:
-
-- tool calls and their output (`Bash(...)`, `Read 3 files`, and the like)
-- the "ctrl+b to run in background" hint
-- code blocks in Claude's replies
-
-How to use it:
-
-- **See what's hidden:** press `ctrl+o` for the full transcript, or start Claude Code with `claude --verbose`. Tool calls and their output show there; code blocks stay hidden.
-- **Get a code block:** run `/copy` to copy Claude's last reply, code included.
-
-Permission prompts and questions Claude asks you still show as usual.
-
-## top-status
-
-A one-line status bar directly above the prompt box, with no divider under it:
-
-```
-claude-sonnet-5-5 · auto · ◔ 12%                 ~/my-project · (main)
-```
-
-- **Left:** the model, the permission mode, and how much of the context window is used. The figure turns yellow at 50% and red at 80%.
-- **Right:** the folder Claude Code runs in and its git branch.
-
-It replaces the status line under the prompt; a `statusLine` command in your settings still runs, but its output is no longer shown. The small `[-]` at the right end of the bar is Claude Code's own: click it to collapse the bar.
+- Hides tool calls, tool output and code blocks. `ctrl+o` shows tool output again.
+- Shows each turn's file edits as diffs above the prompt.
+- A status bar above the prompt: model, mode, context used, folder, git branch.
 
 ## files-sidebar
 
-A sidebar listing the files Claude worked on in this session.
+- `/files` toggles the sidebar, `ctrl+l` jumps into it, `Esc` goes back.
+- **Session** tab: files Claude worked on; they pulse while being worked on.
+- **All files** tab: type to filter any project file.
+- `Tab` switches tabs, `↑↓` move, `Enter` opens the file in `$EDITOR`.
+- For a real sidebar beside the chat, run `/tui fullscreen`.
 
-How to use it:
+## Develop
 
-- **Toggle the sidebar:** type `/files`. Type it again to close it.
-- **Get it beside the chat:** run `/tui fullscreen` once. In the fullscreen layout the sidebar docks beside the conversation; in the classic layout it opens under the prompt box. `/tui default` switches back.
+Each mod is a folder: `.claude-plugin/plugin.json` (manifest), `hooks/register.tsx` (the code), `types/index.d.ts` (its `$.state` contract) and `hooks/*.test.ts`. `.claude-plugin/marketplace.json` at the root lists the mods.
 
-What it shows:
+1. Clone and start Claude Code with the mod loaded from disk. Saving a file reloads it:
 
-- **Edited:** files Claude edited or created, newest first, with how many times each was edited (`×3`).
-- **Read:** files Claude only read, dimmed.
-- While Claude works on a file, its name pulses (blue, cyan, white) for a couple of seconds.
+   ```
+   git clone git@github.com:siardimassimo-cyber/claude-mods.git
+   cd claude-mods
+   claude --plugin-dir ./clean-ui --plugin-dir ./files-sidebar
+   ```
 
-Diffs above the prompt: every file Claude edits or creates during a turn shows its diff above the prompt box, with added and removed lines colored. They clear when you send your next message, so you always see the current turn's changes.
+   If you installed the mod from the marketplace, run `/plugin uninstall <mod>` first so it does not load twice.
 
-Only Claude's file tools are tracked: changes made through shell commands (`sed`, `mv`, scripts) don't appear.
+2. Once loaded, Claude Code writes the API types to `<mod>/.claude-plugin/types/` (generated, do not edit). Check your changes:
 
-## Using several mods together
+   ```
+   claude plugin validate ./clean-ui   # manifest and hooks, as the engine reads them
+   tsc -p ./clean-ui                    # type-check
+   claude plugin test ./clean-ui        # run hooks/*.test.ts
+   ```
 
-The mods work side by side. top-status and the files-sidebar diffs both draw above the prompt box, so after a turn with edits you'll see the diffs and the status bar stacked there.
+3. Run with `claude --debug` to see hooks the engine skipped and why.
+
+4. To add a mod, create its folder as above, add it to `.claude-plugin/marketplace.json` and to the Install section. Bump `version` in a mod's `plugin.json` when you release a change, so `claude plugin update` picks it up.

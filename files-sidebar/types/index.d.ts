@@ -1,8 +1,17 @@
 export type FileTouch = { path: string; edits: number; reads: number; last: number }
-export type FileDiff = { path: string; patch: string }
+export type Tab = 'session' | 'all'
 
 declare module 'claude-code' {
   interface PluginState {
-    'files-sidebar': { files: Shaped<FileTouch[]>; diffs: Shaped<FileDiff[]>; active: string[]; phase: number }
+    'files-sidebar': {
+      files: Shaped<FileTouch[]>
+      active: string[]
+      phase: number
+      selected: string
+      tab: Tab
+      allFiles: string[]
+      query: string
+      allSel: number
+    }
   }
 }
