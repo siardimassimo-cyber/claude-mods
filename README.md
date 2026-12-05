@@ -17,7 +17,7 @@ The first time, answer `y` to add the marketplace. The repository is private: yo
 
 - Hides tool calls, tool output and code blocks. `ctrl+o` shows tool output again.
 - Writes **DONE** beneath each answered turn (not after interrupted or failed turns).
-- A status bar above the prompt: model, mode, context used, folder, git branch.
+- A status bar under the prompt, in place of the status line command: model, mode, context used, plan usage (5-hour and weekly windows with time to reset, as `/usage` shows), folder, git branch.
 
 ## files-sidebar
 

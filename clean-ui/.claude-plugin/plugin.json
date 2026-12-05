@@ -1,1 +1,1 @@
-{ "name": "clean-ui", "version": "0.2.0", "description": "A cleaner Claude Code: hides tool output and code blocks, puts a status bar above the prompt, and marks each finished turn DONE" }
+{ "name": "clean-ui", "version": "0.3.0", "description": "A cleaner Claude Code: hides tool output and code blocks, puts a status bar with plan usage under the prompt, and marks each finished turn DONE" }
