@@ -12,6 +12,7 @@ declare module 'claude-code' {
       allFiles: string[]
       query: string
       allSel: number
+      patches: Record<string, string>
     }
   }
 }

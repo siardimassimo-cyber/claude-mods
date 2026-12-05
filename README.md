@@ -16,20 +16,20 @@ The first time, answer `y` to add the marketplace. The repository is private: yo
 ## clean-ui
 
 - Hides tool calls, tool output and code blocks. `ctrl+o` shows tool output again.
-- Shows each turn's file edits as diffs above the prompt.
+- Writes **DONE** beneath each answered turn (not after interrupted or failed turns).
 - A status bar above the prompt: model, mode, context used, folder, git branch.
 
 ## files-sidebar
 
 - `/files` toggles the sidebar, `ctrl+l` jumps into it, `Esc` goes back.
-- **Session** tab: files Claude worked on; they pulse while being worked on.
+- **Session** tab: files Claude worked on; they pulse while being worked on. An edited file previews as a diff of the session's edits, newest on top, and each new edit selects its file.
 - **All files** tab: type to filter any project file.
 - `Tab` switches tabs, `↑↓` move, `Enter` opens the file in `$EDITOR`.
 - For a real sidebar beside the chat, run `/tui fullscreen`.
 
 ## Develop
 
-Each mod is a folder: `.claude-plugin/plugin.json` (manifest), `hooks/register.tsx` (the code), `types/index.d.ts` (its `$.state` contract) and `hooks/*.test.ts`. `.claude-plugin/marketplace.json` at the root lists the mods.
+Each mod is a folder: `.claude-plugin/plugin.json` (manifest), `hooks/register.tsx` (the code), `types/index.d.ts` (its `$.state` contract, if it keeps state) and `hooks/*.test.ts`. `.claude-plugin/marketplace.json` at the root lists the mods.
 
 1. Clone and start Claude Code with the mod loaded from disk. Saving a file reloads it:
 

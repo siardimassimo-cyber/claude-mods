@@ -18,6 +18,32 @@ const query = atom({ plugin: 'files-sidebar', key: 'query' } as const, '')
 const allSel = atom({ plugin: 'files-sidebar', key: 'allSel' } as const, 0)
 const MAX_SHOWN = 500
 
+// Each edited file's session edits as unified-diff hunks, shown in place of its preview.
+const patches = atom({ plugin: 'files-sidebar', key: 'patches' } as const, {})
+// Under Code's 100000-character limit.
+const MAX_PATCH = 90000
+
+type Hunk = { oldStart: number; oldLines: number; newStart: number; newLines: number; lines: string[] }
+type EditResult = { structuredPatch?: Hunk[]; staged?: boolean; type?: string; content?: string }
+
+export function toPatch(hunks: readonly Hunk[], created?: string): string {
+  if (hunks.length === 0 && created !== undefined) {
+    const lines = created.replace(/\n$/, '').split('\n')
+    return [`@@ -0,0 +1,${lines.length} @@`, ...lines.map(l => '+' + l)].join('\n')
+  }
+  return hunks
+    .map(h => [`@@ -${h.oldStart},${h.oldLines} +${h.newStart},${h.newLines} @@`, ...h.lines].join('\n'))
+    .join('\n')
+}
+
+// Newest edit on top, since the preview clips at its bottom; whole hunks drop off the end.
+export function addPatch(old: string | undefined, patch: string, max = MAX_PATCH): string {
+  const all = old ? `${patch}\n${old}` : patch
+  if (all.length <= max) return all
+  const at = all.lastIndexOf('\n@@', max)
+  return at < 0 ? patch : all.slice(0, at)
+}
+
 // Subsequence match: every query char in order. Lower score is better.
 export function score(path: string, q: string): number | undefined {
   if (!q) return 0
@@ -183,6 +209,13 @@ export const register: Register = on => {
       }
       return [now, ...list.filter(f => f.path !== path)].slice(0, 300)
     })
+    if (isEdit) {
+      const r = ran.result as EditResult
+      const patch = r.staged ? '' : toPatch(r.structuredPatch ?? [], r.type === 'create' ? r.content : undefined)
+      if (patch) await update($, patches, all => ({ ...all, [path]: addPatch(all[path], patch) }))
+      // Follow the latest edit so its diff is the one on show.
+      await update($, selected, () => path)
+    }
     return ran
   })
 
@@ -289,8 +322,9 @@ export const register: Register = on => {
       )
     }
 
+    const diff = current === 'session' && sel ? (await read($, patches))[sel] : undefined
     let preview = ''
-    if (sel) {
+    if (sel && !diff) {
       const text = await $.fs.read(sel, { length: PREVIEW_BYTES }).catch(() => '(file not readable)')
       preview = text.includes('\0') ? '(binary file)' : text.split('\n').slice(0, previewRows - 3).join('\n')
     }
@@ -320,8 +354,12 @@ export const register: Register = on => {
         </Box>
         )}
         {sel ? (
-          <Box flexDirection="column" borderStyle="round" borderColor="white" paddingX={1} height={previewRows}>
-            <Code source={preview || ' '} path={sel} startLine={1} wrap="wrap" />
+          <Box flexDirection="column" borderStyle="round" borderColor="white" paddingX={1} height={previewRows} overflow="hidden">
+            {diff ? (
+              <Code source={diff} path={sel} format="diff" wrap="wrap" />
+            ) : (
+              <Code source={preview || ' '} path={sel} startLine={1} wrap="wrap" />
+            )}
           </Box>
         ) : null}
         <Text dimColor wrap="truncate-end">{current === 'all' ? 'type to filter · ↑↓ · Enter open · Tab' : '↑↓ · Enter open · Tab all files'}</Text>

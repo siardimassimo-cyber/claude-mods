@@ -1,1 +1,1 @@
-{ "name": "files-sidebar", "version": "0.2.0", "description": "A pane, toggled with /files, of the files Claude worked on (pulsing while worked on) and a tab to find, preview and open any project file", "types": "./types/index.d.ts" }
+{ "name": "files-sidebar", "version": "0.3.0", "description": "A pane, toggled with /files, of the files Claude worked on (pulsing while worked on), each edit shown as a diff, and a tab to find, preview and open any project file", "types": "./types/index.d.ts" }
