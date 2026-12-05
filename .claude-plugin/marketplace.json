@@ -1,0 +1,5 @@
+{
+  "name": "claude-mods",
+  "owner": { "name": "siardimassimo-cyber" },
+  "plugins": [{ "name": "answers-only", "source": "./answers-only" }]
+}

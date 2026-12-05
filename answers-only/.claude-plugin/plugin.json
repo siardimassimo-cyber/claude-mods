@@ -1,0 +1,1 @@
+{ "name": "answers-only", "version": "0.1.0", "description": "Hide tool calls, tool output and code blocks; show only Claude's text answers (ctrl+o still shows all)" }
