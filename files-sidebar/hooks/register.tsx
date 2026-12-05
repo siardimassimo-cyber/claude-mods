@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { FileTouch, Tab } from '../types'
+import type { Changed, FileTouch, Tab } from '../types'
 
 const PANE = 'files'
 const WIDTH = 100
@@ -34,6 +34,31 @@ export function toPatch(hunks: readonly Hunk[], created?: string): string {
   return hunks
     .map(h => [`@@ -${h.oldStart},${h.oldLines} +${h.newStart},${h.newLines} @@`, ...h.lines].join('\n'))
     .join('\n')
+}
+
+// In a git repository the Session tab lists what git says changed; null elsewhere.
+const git = atom({ plugin: 'files-sidebar', key: 'git' } as const, null)
+
+// Cuts whole hunks off the end so a patch fits Code; '' when its first hunk alone is too big.
+export function fit(patch: string, max = MAX_PATCH): string {
+  return patch.length <= max ? patch : patch.slice(0, Math.max(0, patch.lastIndexOf('\n@@', max)))
+}
+
+async function refreshGit($: EngineInterface) {
+  const cwd = await $.session.cwd()
+  const copy = await $.vcs.detect({ path: cwd }).catch(() => null)
+  const diff = copy ? await $.vcs.diff({ path: cwd, vcs: copy.vcs, base: 'head' }).catch(() => undefined) : undefined
+  const changed: Changed[] | null =
+    copy && diff?.files
+      ? diff.files.map(f => ({
+          path: `${copy.root}/${f.path}`,
+          added: f.added,
+          removed: f.removed,
+          isUntracked: f.isUntracked,
+          patch: f.isBinary ? '' : fit(f.patch ?? ''),
+        }))
+      : null
+  await update($, git, () => changed)
 }
 
 // Newest edit on top, since the preview clips at its bottom; whole hunks drop off the end.
@@ -110,16 +135,26 @@ async function pickedPath($: EngineInterface): Promise<string> {
     const shown = filter(await read($, allFiles), await read($, query))
     return shown[Math.min(await read($, allSel), shown.length - 1)] ?? ''
   }
-  return (await read($, selected)) || ordered(await read($, files))[0]?.path || ''
+  const list = sessionList(await read($, files), await read($, git))
+  const sel = await read($, selected)
+  return (list.some(f => f.path === sel) ? sel : list[0]?.path) ?? ''
 }
 
-// Edited files first, then read-only ones: the order the sidebar draws and arrows walk.
-function ordered(list: readonly FileTouch[]): FileTouch[] {
-  return [...list.filter(f => f.edits > 0), ...list.filter(f => f.edits === 0)]
+// The Session tab's two groups, in the order it draws and the arrows walk: changed files
+// (git's list in a repository, else the ones Claude edited), then files Claude only read.
+export function sessionGroups(list: readonly FileTouch[], changed: readonly Changed[] | null) {
+  const edited = changed ?? list.filter(f => f.edits > 0)
+  const readOnly = list.filter(f => f.edits === 0 && !edited.some(c => c.path === f.path))
+  return { edited, readOnly }
+}
+
+const sessionList = (list: readonly FileTouch[], changed: readonly Changed[] | null) => {
+  const { edited, readOnly } = sessionGroups(list, changed)
+  return [...edited, ...readOnly]
 }
 
 async function move($: EngineInterface, by: number) {
-  const list = ordered(await read($, files))
+  const list = sessionList(await read($, files), await read($, git))
   if (list.length === 0) return
   const current = await read($, selected)
   const at = list.findIndex(f => f.path === current)
@@ -127,7 +162,102 @@ async function move($: EngineInterface, by: number) {
   await update($, selected, () => list[next]?.path ?? '')
 }
 
+// A comment for Claude: `// @claude make this async`, in any comment syntax.
+const MARKER = /@claude\b:?\s*(.*)$/
+
+// The comment opener left before `@claude`, so a trailing comment comes off its code line cleanly.
+const OPENER = /\s*(\/\/+|#+|--+|;+|%+|\/\*+|<!--|\{\{!--|\{#)\s*$/
+
+export type Note = { line: number; note: string; code: string }
+
+// Takes the @claude comments out of `text`. Each note points at the code it was about, by its
+// line in the cleaned text: a comment on its own line at the next non-blank line, a trailing one
+// at its own. `keep` counts the comment lines that were there before: that many copies of each stay.
+export function takeNotes(text: string, keep: ReadonlyMap<string, number> = new Map()): { text: string; notes: Note[] } {
+  const left = new Map(keep)
+  const out: string[] = []
+  const notes: Note[] = []
+  let waiting: string[] = []
+  const attach = (code: string) => {
+    for (const note of waiting) notes.push({ line: out.length, note, code: code.trim() })
+    waiting = []
+  }
+  for (const l of text.split('\n')) {
+    const kept = left.get(l) ?? 0
+    if (kept > 0) left.set(l, kept - 1)
+    const m = kept > 0 ? null : MARKER.exec(l)
+    const note = m?.[1]?.replace(/\s*(\*\/|-->|--}}|#})\s*$/, '').trim()
+    if (!m || !note) {
+      out.push(l)
+      if (l.trim()) attach(l)
+      continue
+    }
+    const code = l.slice(0, m.index).replace(OPENER, '')
+    if (!code.trim()) {
+      waiting.push(note)
+      continue
+    }
+    out.push(code.trimEnd())
+    waiting.push(note)
+    attach(code)
+  }
+  // Comments at the end of the file point at its last line.
+  attach(out.findLast(l => l.trim()) ?? '')
+  return { text: out.join('\n'), notes }
+}
+
+export function markerCounts(text: string): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (const l of text.split('\n')) if (MARKER.exec(l)?.[1]?.trim()) counts.set(l, (counts.get(l) ?? 0) + 1)
+  return counts
+}
+
+// Unified hunks from `old` to the file at `path` as it is now, by the system's `diff`; '' when the same.
+async function diffFile($: EngineInterface, old: string, path: string): Promise<string> {
+  const tmp = `${((await $.env.get('TMPDIR')) || '/tmp').replace(/\/$/, '')}/files-sidebar-${Date.now()}.orig`
+  try {
+    await $.fs.write(tmp, old)
+    const run = await $.process.run(['diff', '-U3', tmp, path])
+    // diff exits 1 when the files differ; the ---/+++ header pair is dropped.
+    return run.exitCode === 1 ? run.stdout.split('\n').slice(2).join('\n').trimEnd() : ''
+  } finally {
+    await $.fs.remove(tmp).catch(() => undefined)
+  }
+}
+
 async function openInEditor($: EngineInterface, path: string) {
+  const original = await $.fs.read(path).catch(() => undefined)
+  await runEditor($, path)
+  // A failed read must not lead to a write: it would empty the file.
+  const after = await $.fs.read(path).catch(() => undefined)
+  if (after === undefined || after.includes('\0')) return
+  // Comments already in the file are not yours from this edit: leave them be.
+  const { text: cleaned, notes } = takeNotes(after, markerCounts(original ?? ''))
+  if (notes.length > 0) await sendNotes($, path, cleaned, notes)
+  await refreshGit($)
+  // Your own changes join the file's diff in the sidebar, as Claude's do.
+  if (original === undefined || original.includes('\0')) return
+  const patch = await diffFile($, original, path).catch(() => '')
+  // Keyed by absolute path, as tool calls give it: the All files tab hands a relative one.
+  const key = path.startsWith('/') ? path : `${await $.session.cwd()}/${path}`
+  if (patch) await update($, patches, all => ({ ...all, [key]: addPatch(all[key], patch) }))
+}
+
+async function sendNotes($: EngineInterface, path: string, cleaned: string, notes: Note[]) {
+  const cwd = await $.session.cwd()
+  const shown = path.startsWith(cwd + '/') ? path.slice(cwd.length + 1) : path
+  const text = notes.map(n => `${shown}:${n.line} ${n.note}\n  > ${n.code}`).join('\n') + '\n'
+  try {
+    await $.fs.write(path, cleaned)
+  } catch (err) {
+    $.ui.toast(`files-sidebar: could not remove the @claude comments from ${shown}: ${String(err)}`)
+    return
+  }
+  const filled = await $.prompt.fill({ text, mode: 'append' })
+  if (!filled.isFilled) $.ui.toast(`files-sidebar: could not fill the prompt with your @claude comments:\n${text}`, { timeoutMs: 20000 })
+}
+
+async function runEditor($: EngineInterface, path: string) {
   const editor = (await $.env.get('VISUAL')) || (await $.env.get('EDITOR')) || 'vi'
   // shortcut: splits $EDITOR on spaces, so a quoted editor path with spaces won't parse
   const run = await $.process
@@ -158,10 +288,17 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'files',
-      description: 'Toggle the files sidebar: files Claude worked on, and a tab to find and open any project file',
+      description: 'Toggle the files sidebar: changed files (git, or Claude\'s edits) with their diffs, and a tab to find and open any project file',
     })
     // A reload drops the pulse timer, so drop the paths it was pulsing too.
     await update($, active, () => [])
+    $.clock.after(0, () => void refreshGit($))
+    return next(e)
+  })
+
+  // Catches changes made outside Claude (another terminal, an editor) before each prompt.
+  on('prompt.submit', async ($, e, next) => {
+    $.clock.after(0, () => void refreshGit($))
     return next(e)
   })
 
@@ -172,12 +309,18 @@ export const register: Register = on => {
       return { text: 'Files sidebar closed.' }
     }
     const opened = await $.ui.open({ id: PANE, title: 'Files', columns: WIDTH, backgroundColor: 'black', focus: true })
+    $.clock.after(0, () => void refreshGit($))
     return { text: opened.isPlaced ? 'Files sidebar opened.' : `Files sidebar not shown: ${opened.reason}` }
   })
 
   on('tool.call', async ($, e, next) => {
     const working = pathOf(e)
-    if (!working) return next(e)
+    if (!working) {
+      const ran = await next(e)
+      // A shell command may have changed files.
+      if (e.tool === 'Bash') $.clock.after(0, () => void refreshGit($))
+      return ran
+    }
     await update($, active, list => [...list, working])
     pulse ??= $.clock.every(300, () => void update($, phase, n => (n + 1) % PULSE.length))
     let ran
@@ -215,6 +358,7 @@ export const register: Register = on => {
       if (patch) await update($, patches, all => ({ ...all, [path]: addPatch(all[path], patch) }))
       // Follow the latest edit so its diff is the one on show.
       await update($, selected, () => path)
+      $.clock.after(0, () => void refreshGit($))
     }
     return ran
   })
@@ -232,7 +376,7 @@ export const register: Register = on => {
     // work (listing files, the editor holding the terminal) runs from a timer after it returns.
     if (e.key === 'tab') {
       await update($, tab, () => (isAll ? 'session' : 'all'))
-      if (!isAll) $.clock.after(0, () => void loadProjectFiles($))
+      $.clock.after(0, () => void (isAll ? refreshGit($) : loadProjectFiles($)))
       return {}
     }
     if (e.key === 'return') {
@@ -265,21 +409,26 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Code } = $.ui.resolve(e)
-    const [list, cwd, busy] = await Promise.all([read($, files), $.session.cwd(), read($, active)])
+    const [list, cwd, busy, changed] = await Promise.all([read($, files), $.session.cwd(), read($, active), read($, git)])
     // Only read the pulse frame while something works, so an idle pane is not redrawn.
     const color = busy.length > 0 ? PULSE[await read($, phase)] : undefined
-    const fresh = [...new Set(busy)].filter(p => !list.some(f => f.path === p))
+    const { edited, readOnly } = sessionGroups(list, changed)
+    const fresh = [...new Set(busy)].filter(p => !list.some(f => f.path === p) && !edited.some(f => f.path === p))
     const short = (p: string) => (p.startsWith(cwd + '/') ? p.slice(cwd.length + 1) : p)
-    const edited = list.filter(f => f.edits > 0)
-    const readOnly = list.filter(f => f.edits === 0)
     const current = await read($, tab)
     const sel = await pickedPath($)
-    const rows = e.viewport?.rows ?? 30
-    const previewRows = Math.max(6, Math.floor(rows * 0.45))
-    const listRows = rows - previewRows - 3
+    // The body's rows, less the tab row and the hint.
+    const rows = e.props.scroll.bodyRows - 2
+    const maxList = Math.floor(rows * 0.4)
+    const sessionRows = fresh.length + (edited.length ? edited.length + 1 : 0) + (readOnly.length ? readOnly.length + 1 : 0) +
+      (edited.length && readOnly.length ? 1 : 0)
+    // The list takes what it needs up to 40%; the preview fills the rest.
+    const listRows = current === 'all' ? maxList : Math.max(1, Math.min(sessionRows, maxList))
+    const previewRows = Math.max(3, rows - listRows)
 
-    const row = (f: FileTouch) => {
+    const row = (f: FileTouch | Changed) => {
       const isSel = f.path === sel
+      const isChanged = !('edits' in f) || f.edits > 0
       return (
         <Text wrap="truncate-start">
           <Text color={isSel ? 'white' : undefined} bold={isSel}>{isSel ? '› ' : '  '}</Text>
@@ -288,13 +437,22 @@ export const register: Register = on => {
           ) : (
             <Text
               bold={isSel}
-              color={isSel ? 'white' : f.edits > 0 ? 'blue' : undefined}
-              dimColor={!isSel && f.edits === 0}
+              color={isSel ? 'white' : isChanged ? 'blue' : undefined}
+              dimColor={!isSel && !isChanged}
             >
               {short(f.path)}
             </Text>
           )}
-          {f.edits > 0 ? <Text dimColor>{` ×${f.edits}`}</Text> : null}
+          {'edits' in f ? (
+            f.edits > 0 ? <Text dimColor>{` ×${f.edits}`}</Text> : null
+          ) : f.isUntracked ? (
+            <Text color="green">{' new'}</Text>
+          ) : (
+            <Text>
+              {f.added ? <Text color="green">{` +${f.added}`}</Text> : null}
+              {f.removed ? <Text color="red">{` -${f.removed}`}</Text> : null}
+            </Text>
+          )}
         </Text>
       )
     }
@@ -305,7 +463,7 @@ export const register: Register = on => {
       const room = Math.max(3, listRows - 1)
       const top = Math.max(0, Math.min(n - Math.floor(room / 2), shown.length - room))
       return (
-        <Box flexDirection="column" height={listRows}>
+        <Box flexDirection="column" height={listRows} flexShrink={0} overflow="hidden">
           <Text wrap="truncate-start">
             <Text color="blue">{'› '}</Text>
             {q ? <Text>{q}</Text> : <Text dimColor>type to filter</Text>}
@@ -322,7 +480,12 @@ export const register: Register = on => {
       )
     }
 
-    const diff = current === 'session' && sel ? (await read($, patches))[sel] : undefined
+    const diff =
+      current !== 'session' || !sel
+        ? undefined
+        : changed
+          ? changed.find(f => f.path === sel)?.patch || undefined
+          : (await read($, patches))[sel]
     let preview = ''
     if (sel && !diff) {
       const text = await $.fs.read(sel, { length: PREVIEW_BYTES }).catch(() => '(file not readable)')
@@ -341,12 +504,14 @@ export const register: Register = on => {
           </Text>
         </Text>
         {current === 'all' ? await allTab() : (
-        <Box flexDirection="column" height={listRows} overflowY={e.viewport?.isFullscreen ? 'scroll' : undefined}>
-          {list.length === 0 && fresh.length === 0 && <Text dimColor>No files touched yet.</Text>}
+        <Box flexDirection="column" height={listRows} flexShrink={0} overflow="hidden">
+          {edited.length === 0 && readOnly.length === 0 && fresh.length === 0 && (
+            <Text dimColor>{changed ? 'No changes against HEAD, no files read yet.' : 'No files touched yet.'}</Text>
+          )}
           {fresh.map(p => (
             <Text wrap="truncate-start" bold color={color}>{`  ${short(p)}`}</Text>
           ))}
-          {edited.length > 0 && <Text bold>{`Edited (${edited.length})`}</Text>}
+          {edited.length > 0 && <Text bold>{`${changed ? 'Changed' : 'Edited'} (${edited.length})`}</Text>}
           {edited.map(row)}
           {edited.length > 0 && readOnly.length > 0 && <Text> </Text>}
           {readOnly.length > 0 && <Text bold>{`Read (${readOnly.length})`}</Text>}
@@ -354,7 +519,7 @@ export const register: Register = on => {
         </Box>
         )}
         {sel ? (
-          <Box flexDirection="column" borderStyle="round" borderColor="white" paddingX={1} height={previewRows} overflow="hidden">
+          <Box flexDirection="column" borderStyle="round" borderColor="white" paddingX={1} height={previewRows} flexShrink={0} overflow="hidden">
             {diff ? (
               <Code source={diff} path={sel} format="diff" wrap="wrap" />
             ) : (

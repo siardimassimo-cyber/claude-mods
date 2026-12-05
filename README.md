@@ -22,7 +22,8 @@ The first time, answer `y` to add the marketplace. The repository is private: yo
 ## files-sidebar
 
 - `/files` toggles the sidebar, `ctrl+l` jumps into it, `Esc` goes back.
-- **Session** tab: files Claude worked on; they pulse while being worked on. An edited file previews as a diff of the session's edits, newest on top, and each new edit selects its file.
+- **Session** tab: in a git repository, every file git reports changed against HEAD (untracked included), with its git diff; elsewhere, the files Claude edited, with a diff of the session's edits (yours in the editor too), newest on top. Files Claude only read are listed below. Files pulse while being worked on, and each new edit selects its file.
+- `@claude` comments: write `// @claude make this async` (any comment syntax) in a file opened with `Enter`. When the editor closes, the comment is removed from the file and lands in the prompt as `file:line note` with the line of code it was about.
 - **All files** tab: type to filter any project file.
 - `Tab` switches tabs, `↑↓` move, `Enter` opens the file in `$EDITOR`.
 - For a real sidebar beside the chat, run `/tui fullscreen`.
