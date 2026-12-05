@@ -1,8 +1,20 @@
 {
   "name": "claude-mods",
-  "owner": { "name": "siardimassimo-cyber" },
+  "owner": {
+    "name": "siardimassimo-cyber"
+  },
   "plugins": [
-    { "name": "answers-only", "source": "./answers-only" },
-    { "name": "top-status", "source": "./top-status" }
+    {
+      "name": "answers-only",
+      "source": "./answers-only"
+    },
+    {
+      "name": "top-status",
+      "source": "./top-status"
+    },
+    {
+      "name": "files-sidebar",
+      "source": "./files-sidebar"
+    }
   ]
 }

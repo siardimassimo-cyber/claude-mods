@@ -1,0 +1,1 @@
+{ "name": "files-sidebar", "version": "0.1.0", "description": "A pane, toggled with /files, listing the files Claude edited and read this session", "types": "./types/index.d.ts" }
