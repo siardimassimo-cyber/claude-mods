@@ -146,7 +146,7 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column" width={e.props.bodyColumns}>
         {list.map((d: FileDiff) => (
-          <Box flexDirection="column">
+          <Box flexDirection="column" borderStyle="round" borderColor="white" paddingX={1}>
             <Text bold color="blue">{short(d.path)}</Text>
             <Code source={d.patch} path={d.path} format="diff" />
           </Box>
