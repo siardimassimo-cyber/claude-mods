@@ -11,7 +11,7 @@ No need to clone this repository: Claude Code downloads the mods from GitHub. Ru
 /plugin install files-sidebar --marketplace siardimassimo-cyber/claude-mods
 ```
 
-The first time, answer `y` to add the marketplace. The repository is private: you need read access on GitHub and a git credential for github.com.
+The first time, answer `y` to add the marketplace.
 
 ## clean-ui
 
